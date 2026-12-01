@@ -2,8 +2,10 @@ using BaseballAIWorkbench.ApiService;
 using BaseballAIWorkbench.ApiService.Services;
 using BaseballAIWorkbench.Common.Agents;
 using BaseballAIWorkbench.Common.MachineLearning;
+using Azure.Identity;
 using Microsoft.Extensions.ML;
 using OpenAI;
+using System.ClientModel.Primitives;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -25,14 +27,48 @@ builder.Services.AddSingleton<BaseballDataService>();
 builder.Services.AddBaseballPredictionModels();
 
 var aoaiEndPoint = GetRequiredConnectionString(builder.Configuration, "AOAIEndpoint");
-var aoaiApiKey = GetRequiredConnectionString(builder.Configuration, "AOAIApiKey", "AOAIAPIKey");
 var aoaiDeploymentName = GetRequiredConnectionString(builder.Configuration, "AOAIModelDeploymentName");
 
-builder.Services.AddSingleton(AzureOpenAIClientFactory.Create(aoaiEndPoint, aoaiApiKey));
+// AppHost enables managed identity only for Azure deployments. Local development keeps its key.
+var useManagedIdentity = builder.Configuration.GetValue<bool>("AzureOpenAI:UseManagedIdentity");
+var startupSummary = ApiStartupDiagnostics.Capture(
+    builder.Configuration, builder.Environment, useManagedIdentity, aoaiEndPoint, aoaiDeploymentName);
+Azure.Core.TokenCredential? aoaiCredential = null;
+string? aoaiApiKey = null;
+if (useManagedIdentity)
+{
+    var clientId = builder.Configuration["AZURE_CLIENT_ID"];
+    var identity = string.IsNullOrWhiteSpace(clientId)
+        ? ManagedIdentityId.SystemAssigned
+        : ManagedIdentityId.FromUserAssignedClientId(clientId);
+    aoaiCredential = new ManagedIdentityCredential(identity);
+}
+else
+{
+    aoaiApiKey = GetRequiredConnectionString(builder.Configuration, "AOAIAPIKey", "AOAIApiKey");
+}
+
+builder.Services.AddSingleton<OpenAIClient>(services =>
+{
+    var options = new OpenAIClientOptions();
+    var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("BaseballAIWorkbench.ApiService.StartupAccess");
+    options.AddPolicy(new StartupAccessPolicy(logger, startupSummary.AuthenticationMode), PipelinePosition.PerCall);
+    return useManagedIdentity
+        ? AzureOpenAIClientFactory.Create(aoaiEndPoint, aoaiCredential!, options)
+        : AzureOpenAIClientFactory.Create(aoaiEndPoint, aoaiApiKey!, options);
+});
 builder.Services.AddSingleton(new AzureOpenAIModelOptions(aoaiDeploymentName));
 builder.Services.AddSingleton<WebIqMcpToolProvider>();
 
 var app = builder.Build();
+var startupLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("BaseballAIWorkbench.ApiService.Startup");
+startupSummary.Log(startupLogger);
+app.Lifetime.ApplicationStarted.Register(() => startupLogger.LogInformation(new EventId(1001, "ApiStarted"),
+    "STARTUP [apiservice] running: Environment={Environment}; Revision={Revision}; Configuration={SourceFile}:{SourceLine}.\n" +
+    "  Foundry Resource Name={FoundryResourceName}\n" +
+    "  Model Deployment Name={Deployment}",
+    startupSummary.Environment, startupSummary.Revision, startupSummary.SourceFile, startupSummary.SourceLine,
+    startupSummary.FoundryResourceName, startupSummary.Deployment));
 
 // Configure the HTTP request pipeline.
 app.UseExceptionHandler();

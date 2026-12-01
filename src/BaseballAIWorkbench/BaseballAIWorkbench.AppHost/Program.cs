@@ -2,9 +2,13 @@ using Microsoft.Extensions.Hosting;
 using Aspire.Hosting.Azure;
 using Aspire.Hosting.Pipelines;
 using Azure.Identity;
+using Azure.Provisioning.CognitiveServices;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 var builder = DistributedApplication.CreateBuilder(args);
+var startupDiagnostics = new AppHostStartupDiagnostics();
 
 if (builder.ExecutionContext.IsPublishMode)
 {
@@ -20,6 +24,7 @@ if (builder.ExecutionContext.IsPublishMode)
     // Append a snapshot rather than reordering providers: the deployment-state stream is consumed.
     // Limit overrides to parameters so Aspire's pipeline switch mappings retain their precedence.
     builder.Configuration.AddInMemoryCollection(parameterOverrides);
+    startupDiagnostics.RecordCopiedSources(builder.Configuration, deploymentInputs, parameterOverrides.Select(setting => setting.Key));
 }
 
 if (builder.ExecutionContext.IsPublishMode && !builder.Environment.IsDevelopment())
@@ -34,6 +39,8 @@ if (builder.ExecutionContext.IsPublishMode && !builder.Environment.IsDevelopment
 
     // Append instead of inserting: insertion reloads Aspire's already-consumed deployment-state stream.
     builder.Configuration.AddInMemoryCollection(defaults);
+    startupDiagnostics.RecordCopiedSources(builder.Configuration, userSecrets, defaults.Select(setting => setting.Key),
+        "legacy .NET User Secrets defaults (missing settings only)");
 }
 
 var containerAppEnvironment = builder.AddAzureContainerAppEnvironment("baseball-env");
@@ -42,9 +49,10 @@ var containerAppEnvironment = builder.AddAzureContainerAppEnvironment("baseball-
 // var keyVaultConnString = builder.AddConnectionString("AOAIEastUS2KeyVault");
 
 // Add AOAI Configuration
+var openAiConfigurationSource = AppHostStartupDiagnostics.Source();
 var aoaiEndPoint = builder.AddConnectionString("AOAIEndpoint");
-var aoaiApiKey = builder.AddConnectionString("AOAIAPIKey");
 var aoaiDeploymentName = builder.AddConnectionString("AOAIModelDeploymentName");
+var webIqConfigurationSource = AppHostStartupDiagnostics.Source();
 var webIQMcpApiKey = builder.AddConnectionString("WebIQMcpApiKey");
 
 // API Service
@@ -52,9 +60,34 @@ var apiService =
     builder.AddProject<Projects.BaseballAIWorkbench_ApiService>("apiservice")
     // .WithReference(keyVaultConnString)
     .WithReference(aoaiEndPoint)
-    .WithReference(aoaiApiKey)
     .WithReference(aoaiDeploymentName)
     .WithReference(webIQMcpApiKey);
+
+var openAiAccountName = builder.Configuration["AzureOpenAI:AccountName"] ?? "proj-northcentralus-resource";
+var openAiResourceGroup = builder.Configuration["AzureOpenAI:ResourceGroup"] ?? "rg-foundrybart";
+apiService.WithEnvironment("AzureOpenAI__AccountName", openAiAccountName);
+var openAiAuthenticationSource = AppHostStartupDiagnostics.Source();
+if (builder.ExecutionContext.IsPublishMode)
+{
+    // Scope inference access to this API identity; the shared registry-pull identity stays separate.
+    var apiIdentity = builder.AddAzureUserAssignedIdentity("apiservice-identity");
+    // Reference the existing Foundry account only for RBAC. Keep its kind, keys, deployments,
+    // and the application's configured services.ai endpoint under their existing management.
+    var openAiAccount = builder.AddAzureOpenAI("aoai-access")
+        .PublishAsExisting(
+            openAiAccountName,
+            openAiResourceGroup);
+
+    apiService.WithAzureUserAssignedIdentity(apiIdentity)
+        .WithRoleAssignments(openAiAccount, CognitiveServicesBuiltInRole.CognitiveServicesOpenAIUser)
+        .WithEnvironment("AzureOpenAI__UseManagedIdentity", "true");
+}
+else
+{
+    // Local execution continues to use the AppHost's OpenAI API-key connection string.
+    var aoaiApiKey = builder.AddConnectionString("AOAIAPIKey");
+    apiService.WithReference(aoaiApiKey);
+}
 
 // Web Frontend
 var webFrontend = builder.AddProject<Projects.BaseballAIWorkbench_Web>("webfrontend")
@@ -126,4 +159,8 @@ if (builder.ExecutionContext.IsPublishMode)
 }
 
 // Build
-builder.Build().Run();
+var app = builder.Build();
+startupDiagnostics.Log(app.Services.GetRequiredService<ILogger<AppHostStartupDiagnostics>>(), builder,
+    openAiConfigurationSource, openAiAuthenticationSource, webIqConfigurationSource,
+    openAiAccountName, openAiResourceGroup);
+app.Run();

@@ -10,6 +10,7 @@ This standalone executable adds no NuGet dependencies or test framework. A faile
 
 The checks cover:
 
+- Startup summaries report effective configuration provider precedence, selected authentication, environment/revision, and caller file/line while excluding private values and URL components. In-memory model requests verify first access acceptance/failure, recovery, concurrency, and cancellation without startup probes or changes to SDK responses.
 - Exact casing and presence of all six packaged model files, real predictions through the shared production registration from an empty working directory, and the Web application's two-model GAM selection.
 - Actual ServiceDefaults OpenTelemetry collection: exact per-call input/output token histogram sums and counts, agent/chat span nesting, concurrent agents plus Agent Q, no duplicate agent-level token metrics, completed error/cancellation spans, and no invented usage when a response omits it. Sensitive message capture remains disabled even when the SDK's environment opt-in is enabled.
 - Production HTTP resilience configuration: unsafe methods never retry transient responses or transport failures, GET retains retries, and client timeouts and circuit-breaker sampling allow the API's full processing budget.
@@ -30,6 +31,12 @@ Run only the model packaging checks without starting the loopback MCP fixture:
 
 ```sh
 dotnet run --project tests/BaseballAIWorkbench.ResearchChecks/BaseballAIWorkbench.ResearchChecks.csproj -- --models-only
+```
+
+Run only the startup diagnostics and first-request access checks, with synthetic credentials and an in-memory HTTP transport:
+
+```sh
+dotnet run --project tests/BaseballAIWorkbench.ResearchChecks/BaseballAIWorkbench.ResearchChecks.csproj -- --startup-only
 ```
 
 Run only the citation extraction and footer checks, using in-memory search results without model loading or loopback servers:

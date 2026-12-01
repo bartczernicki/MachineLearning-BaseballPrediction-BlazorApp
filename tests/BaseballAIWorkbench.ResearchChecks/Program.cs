@@ -15,10 +15,19 @@ if (args.Contains("--telemetry-only") || args.Contains("--telemetry-export"))
     return 0;
 }
 
+if (args.Contains("--startup-only"))
+{
+    StartupDiagnosticsChecks.Run();
+    await StartupAccessChecks.RunAsync();
+    return 0;
+}
+
 ModelPackagingChecks.Run();
 if (args.Contains("--models-only"))
     return 0;
 
+StartupDiagnosticsChecks.Run();
+await StartupAccessChecks.RunAsync();
 await AzureOpenAIClientChecks.RunAsync();
 await TelemetryChecks.RunAsync();
 await HttpResilienceChecks.RunAsync();

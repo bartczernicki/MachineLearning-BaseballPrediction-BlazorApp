@@ -70,7 +70,7 @@ namespace BaseballAIWorkbench.ApiService
             }
         }
 
-        private static Uri GetMcpEndpoint(IConfiguration configuration)
+        internal static Uri GetMcpEndpoint(IConfiguration configuration)
         {
             var configuredUrl = configuration[$"{McpServerName}:url"];
 
@@ -85,6 +85,14 @@ namespace BaseballAIWorkbench.ApiService
         }
 
         private static ApiKeyConfig GetRequiredApiKey(IConfiguration configuration)
+        {
+            return FindApiKey(configuration) ?? throw new InvalidOperationException(
+                $"Missing required MCP API key. Set {McpServerName}:headers:x-apikey or ConnectionStrings__{LegacyApiKeyConnectionStringName}.");
+        }
+
+        internal static string? GetConfiguredApiKeySource(IConfiguration configuration) => FindApiKey(configuration)?.Source;
+
+        private static ApiKeyConfig? FindApiKey(IConfiguration configuration)
         {
             var candidates = new[]
             {
@@ -108,8 +116,7 @@ namespace BaseballAIWorkbench.ApiService
                 }
             }
 
-            throw new InvalidOperationException(
-                $"Missing required MCP API key. Set {McpServerName}:headers:x-apikey or ConnectionStrings__{LegacyApiKeyConnectionStringName}.");
+            return null;
         }
 
         private static string TrimPastedQuotes(string value)

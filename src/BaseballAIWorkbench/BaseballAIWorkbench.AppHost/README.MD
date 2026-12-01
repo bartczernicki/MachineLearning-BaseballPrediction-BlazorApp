@@ -2,6 +2,24 @@
 
 Core hosting, telemetry, and Azure deployment decisions for Baseball AI Workbench. The AppHost configuration is defined in [Program.cs](Program.cs), with Front Door customization in [FrontDoorConfiguration.cs](FrontDoorConfiguration.cs). Run the commands below from the repository root.
 
+## Startup configuration and access logs
+
+Both composition roots emit structured `ILogger` events prefixed with `STARTUP`. AppHost reports the configuration it resolves and passes to resources; the API reports what its own process actually receives. Keep these summaries beside the client and resource registrations in `Program.cs`, with formatting and sanitization in `AppHostStartupDiagnostics.cs` and the API's `ApiStartupDiagnostics.cs`.
+
+The API configuration event includes environment, .NET runtime, application version, Container Apps revision, configured Foundry resource name, OpenAI endpoint origin and model, authentication mode, managed identity client ID, credential presence, and the winning configuration provider. A separate `running` event confirms that application startup completed and repeats the Foundry resource and model deployment names. AppHost forwards `AzureOpenAI:AccountName` to the API in both local and publish modes; this is the configured account name, rather than a live Azure lookup. Caller file and line numbers are captured at build time, so inspect the source matching the logged version/revision. WebIQ reports its endpoint origin and selected key configuration entry/provider. Summaries exclude credential values, key fingerprints, bearer tokens, URL paths/query strings, and absolute source paths.
+
+In the Aspire dashboard, open **Structured logs**, select **apiservice**, and filter the category to `BaseballAIWorkbench.ApiService.Startup` or search the message for `STARTUP`. Expand the configuration event to inspect its structured properties. The same messages appear in the API's console output, including **Azure portal → Container Apps → apiservice → Monitoring → Log stream → Console**. AppHost runs on the development/deployment machine, rather than in the API container. Its events use category `AppHostStartupDiagnostics` and appear on stdout when run directly with `dotnet`. The Aspire CLI captures these events in its log file rather than showing them in the pipeline progress display. On this machine, search `~/.aspire/logs/cli_*.log` for `STARTUP [AppHost]`; select the file matching the current run.
+
+The API can identify `EnvironmentVariablesConfigurationProvider` as its runtime source, but cannot infer whether Azure populated that variable from a Container Apps secret or a literal value. Compare the AppHost summary and the deployed Container Apps configuration to trace that earlier step. AppHost preserves provenance when copying explicit overrides or legacy user-secrets into fallback configuration.
+
+Startup reports configuration and declared permissions without contacting OpenAI or WebIQ. Managed identity tokens are acquired lazily on a real request. `StartupAccessPolicy` observes existing OpenAI requests and emits the first HTTP acceptance and first failure per client, including status, authentication mode, and its registration's code location. A later success is still logged after an initial failure. HTTP acceptance confirms that request reached the service successfully; it does not identify the precise RBAC role or guarantee the model's output. AppHost labels the expected **Cognitive Services OpenAI User** assignment as a deployment declaration. No extra model requests, retries, or billable startup probes are introduced.
+
+These events take effect when the updated AppHost is run and when the updated API image is deployed. Offline privacy, precedence, and access-observation checks are available with:
+
+```sh
+dotnet run --project tests/BaseballAIWorkbench.ResearchChecks/BaseballAIWorkbench.ResearchChecks.csproj -- --startup-only
+```
+
 ## AI telemetry in Aspire
 
 After running an analysis with `aspire run`, open **Metrics → apiservice → BaseballAIWorkbench.AI** in the dashboard. `gen_ai.client.token.usage` records provider-reported input/output tokens; filter by `gen_ai.token.type`. Aspire 13.6's graph shows percentiles and an optional observation count. In the exported histogram, **sum** measures tokens consumed, while **count** measures observations. `gen_ai.client.operation.duration` measures model-call time.
@@ -9,6 +27,16 @@ After running an analysis with `aspire run`, open **Metrics → apiservice → B
 Under **Traces**, each named agent span contains its model-call spans. Agent traces use `BaseballAIWorkbench.Agents`; only the model-call meter is collected, so aggregate agent usage is not counted again. AI telemetry excludes prompt/response bodies and tool arguments/results.
 
 See the [offline telemetry checks and dashboard export instructions](../../../tests/BaseballAIWorkbench.ResearchChecks/README.md) to verify this without paid model calls. Production uses the same instrumentation when an OTLP endpoint is configured.
+
+## Azure OpenAI authentication
+
+Local `aspire run` passes `ConnectionStrings:AOAIAPIKey` to the API and uses API-key authentication. Azure publishing creates a dedicated `apiservice-identity`, attaches it to the API, and grants **Cognitive Services OpenAI User** on the existing Foundry account. The shared registry-pull identity has a separate purpose.
+
+The API uses `ManagedIdentityCredential` when `AzureOpenAI__UseManagedIdentity=true`, selecting the user-assigned identity through the `AZURE_CLIENT_ID` supplied by Aspire. It sends Microsoft Entra bearer tokens for `https://cognitiveservices.azure.com/.default` to the existing OpenAI v1 endpoint. Published API infrastructure omits the `AOAIAPIKey` parameter, secret, and environment variable. WebIQ retains its separate API key.
+
+The existing account defaults to `proj-northcentralus-resource` in `rg-foundrybart`. AppHost configuration keys `AzureOpenAI:AccountName` and `AzureOpenAI:ResourceGroup` select the account for the role assignment. If `AOAIEndpoint` changes to a different account, update those two settings as well. The existing account is referenced for RBAC; its model deployments and key-authentication settings are managed separately, allowing local development to continue using its key.
+
+The deployment identity needs permission to create the dedicated managed identity and assign the role on that Foundry account. Role-assignment propagation can delay the first successful token-authenticated model call. See [Azure OpenAI managed identity authentication](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/managed-identity).
 
 ## Azure Container Apps sizing
 
