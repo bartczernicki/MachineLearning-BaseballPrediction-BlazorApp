@@ -204,8 +204,19 @@ internal sealed class EncyclopediaResearch
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // Remote exceptions can contain request details. Do not disclose them to the model or logs.
-            _logger.LogWarning("Encyclopedia search {QueryId} failed ({ErrorType}).", query.Id, ex.GetType().Name);
+            // Remote exception messages can contain credentials, queries or response bodies.
+            // Record only typed HTTP diagnostics; never pass the exception itself to the logger.
+            if (ex is HttpRequestException httpError)
+            {
+                _logger.LogWarning(
+                    "Encyclopedia search {QueryId} failed ({ErrorType}; HTTP {StatusCode}; transport {HttpRequestError}; inner {InnerExceptionType}).",
+                    query.Id, ex.GetType().Name, (int?)httpError.StatusCode,
+                    httpError.HttpRequestError, httpError.InnerException?.GetType().Name);
+            }
+            else
+            {
+                _logger.LogWarning("Encyclopedia search {QueryId} failed ({ErrorType}).", query.Id, ex.GetType().Name);
+            }
             return new SearchOutcome(query, [], "Search failed; not evidence against the player.", 0);
         }
     }
@@ -241,7 +252,17 @@ internal sealed class EncyclopediaResearch
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning("Encyclopedia read of {SourceId} failed ({ErrorType}).", source.Id, ex.GetType().Name);
+            if (ex is HttpRequestException httpError)
+            {
+                _logger.LogWarning(
+                    "Encyclopedia read of {SourceId} failed ({ErrorType}; HTTP {StatusCode}; transport {HttpRequestError}; inner {InnerExceptionType}).",
+                    source.Id, ex.GetType().Name, (int?)httpError.StatusCode,
+                    httpError.HttpRequestError, httpError.InnerException?.GetType().Name);
+            }
+            else
+            {
+                _logger.LogWarning("Encyclopedia read of {SourceId} failed ({ErrorType}).", source.Id, ex.GetType().Name);
+            }
             return $"Source {source.Id}: page read failed. Use existing extracts; this is not adverse evidence about the player.";
         }
     }

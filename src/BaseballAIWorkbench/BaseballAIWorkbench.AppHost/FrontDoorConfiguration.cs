@@ -77,17 +77,17 @@ internal static class FrontDoorConfiguration
             [
                 new DeliveryRuleRequestMethodCondition
                 {
-                    Properties = WithParameterTypeName(new RequestMethodMatchCondition
+                    Properties = new RequestMethodMatchCondition
                     {
                         RequestMethodOperator = RequestMethodOperator.Equal,
                         MatchValues = [RequestMethodMatchConditionMatchValue.Get]
-                    }, "DeliveryRuleRequestMethodConditionParameters")
+                    }
                 },
                 // Conditions are ANDed; values within each condition are ORed. The path
                 // prefixes also cover fingerprinted root stylesheets without caching pages.
                 new DeliveryRuleUriPathCondition
                 {
-                    Properties = WithParameterTypeName(new UriPathMatchCondition
+                    Properties = new UriPathMatchCondition
                     {
                         UriPathOperator = UriPathOperator.BeginsWith,
                         Transforms = [PreTransformCategory.Lowercase],
@@ -96,23 +96,23 @@ internal static class FrontDoorConfiguration
                             "_framework/", "_content/", "lib/", "images/",
                             "site.", "baseballaiworkbench.web.", "favicon."
                         ]
-                    }, "DeliveryRuleUrlPathMatchConditionParameters")
+                    }
                 },
                 new DeliveryRuleUriFileExtensionCondition
                 {
-                    Properties = WithParameterTypeName(new UriFileExtensionMatchCondition
+                    Properties = new UriFileExtensionMatchCondition
                     {
                         UriFileExtensionOperator = UriFileExtensionOperator.Equal,
                         Transforms = [PreTransformCategory.Lowercase],
                         MatchValues = [.. extensions]
-                    }, "DeliveryRuleUrlFileExtensionMatchConditionParameters")
+                    }
                 }
             ],
             Actions =
             [
                 new DeliveryRuleRouteConfigurationOverrideAction
                 {
-                    Properties = WithParameterTypeName(new RouteConfigurationOverrideActionProperties
+                    Properties = new RouteConfigurationOverrideActionProperties
                     {
                         CacheConfiguration = new CacheConfiguration
                         {
@@ -121,26 +121,16 @@ internal static class FrontDoorConfiguration
                             // Front Door still honors private, no-store, and no-cache responses,
                             // including the older, unfingerprinted Blazored Typeahead assets.
                             CacheBehavior = RuleCacheBehavior.OverrideIfOriginMissing,
-                            CacheDuration = TimeSpan.FromHours(1),
+                            // Front Door requires [d.]hh:mm:ss; SDK TimeSpan literals emit ISO 8601.
+                            CacheDuration = new StringLiteralExpression("01:00:00"),
                             // Preserve query-string distinctions instead of sharing their entries.
                             QueryStringCachingBehavior = RuleQueryStringCachingBehavior.UseQueryString,
                             IsCompressionEnabled = RuleIsCompressionEnabled.Enabled
                         }
-                    }, "DeliveryRuleRouteConfigurationOverrideActionParameters")
+                    }
                 }
             ]
         };
-
-    }
-
-    private static T WithParameterTypeName<T>(T parameters, string typeName) where T : IBicepValue
-    {
-        // The pinned preview SDK omits ARM-required typeName values. Snapshot each fully
-        // configured parameter object and append its discriminator using the SDK expression API.
-        var value = (ObjectExpression)parameters.Compile();
-        parameters.Expression = new ObjectExpression(
-            [.. value.Properties, new PropertyExpression("typeName", new StringLiteralExpression(typeName))]);
-        return parameters;
     }
 }
 

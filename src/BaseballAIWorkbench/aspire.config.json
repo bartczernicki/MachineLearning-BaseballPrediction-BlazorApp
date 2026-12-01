@@ -1,6 +1,14 @@
 {
   "$schema": "https://aspire.dev/reference/cli/configuration/schema.json",
+  "configSource": {
+    "optOut": true,
+    "repository": "",
+    "path": ""
+  },
   "appHost": {
     "path": "BaseballAIWorkbench.AppHost/BaseballAIWorkbench.AppHost.csproj"
+  },
+  "sdk": {
+    "version": "17.0.0"
   }
 }

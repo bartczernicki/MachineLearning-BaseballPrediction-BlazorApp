@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Text.Json;
 using BaseballAIWorkbench.ApiService.Services;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -23,8 +24,9 @@ internal static class RetrievalChecks
         await FailedReadBudgetAsync();
         await ParserAndUrlBoundaryAsync();
         await SearchFailurePoliciesAsync();
+        await HttpFailureDiagnosticsAsync();
         await CancellationAsync();
-        Console.WriteLine("PASS retrieval: concurrent search, provenance, deduplication, read limits, failures, cancellation.");
+        Console.WriteLine("PASS retrieval: concurrent search, provenance, deduplication, read limits, failures, safe HTTP diagnostics, cancellation.");
     }
 
     private static async Task ConcurrentSearchAndReadsAsync()
@@ -137,6 +139,68 @@ internal static class RetrievalChecks
         await Check.ThrowsAsync(() => malformed.SearchAsync("Mike Trout"), "Malformed results cannot masquerade as a successful empty search");
     }
 
+    private static async Task HttpFailureDiagnosticsAsync()
+    {
+        const string credential = "PRIVATE_FIXTURE_WEBIQ_CREDENTIAL";
+        const string query = "PRIVATE_FIXTURE_REMOTE_QUERY";
+        const string requestUrl = "https://error-details.invalid/private-request";
+        HttpStatusCode?[] statuses = [HttpStatusCode.Forbidden, HttpStatusCode.TooManyRequests, HttpStatusCode.InternalServerError, null];
+        foreach (var status in statuses)
+        {
+            var logger = new CapturingLogger();
+            var requestError = status is null ? HttpRequestError.NameResolutionError : HttpRequestError.Unknown;
+            HttpRequestException Failure() => new(requestError,
+                $"x-apikey={credential}; query={query}; request={requestUrl}",
+                new InvalidOperationException($"Private response body: {credential} {query}"), status);
+            var searches = 0;
+            var reads = 0;
+            var research = new EncyclopediaResearch((name, _, _) =>
+            {
+                if (name == "web")
+                {
+                    if (Interlocked.Increment(ref searches) == 1) throw Failure();
+                    return Task.FromResult(Structured(Results(Source("https://example.com/available", "Available evidence"))));
+                }
+
+                Interlocked.Increment(ref reads);
+                throw Failure();
+            }, CancellationToken.None, logger);
+            await research.SearchAsync("Diagnostic Fixture");
+            Check.That(searches == 3 && research.Dossier.Contains("Available evidence")
+                && research.Dossier.Contains("Search failed; not evidence against the player."),
+                "An HTTP failure preserves other search evidence and its existing generic evidence-gap message");
+            var failedRead = await research.ReadSourceAsync("S1");
+            Check.That(failedRead == await research.ReadSourceAsync("S1") && reads == 1,
+                "HTTP read failures remain cached without hidden retries");
+            Check.That(failedRead.Contains("page read failed. Use existing extracts; this is not adverse evidence about the player."),
+                "HTTP read diagnostics do not change the model-facing evidence-gap message");
+
+            var warnings = logger.Entries.Where(entry => entry.Level == LogLevel.Warning).ToArray();
+            Check.That(warnings.Length == 2 && warnings.Any(entry => entry.Properties.ContainsKey("QueryId"))
+                && warnings.Any(entry => entry.Properties.ContainsKey("SourceId")),
+                "Search and read HTTP failures each emit their own diagnostic warning");
+            foreach (var warning in warnings)
+            {
+                Check.That(warning.Properties.TryGetValue("StatusCode", out var actualStatus)
+                    && Equals(actualStatus, (int?)status), "HTTP diagnostics retain the numeric or absent response status");
+                Check.That(warning.Properties.TryGetValue("HttpRequestError", out var actualError)
+                    && Equals(actualError, requestError), "HTTP diagnostics retain the typed transport error classification");
+                Check.That(warning.Properties.TryGetValue("InnerExceptionType", out var innerType)
+                    && Equals(innerType, nameof(InvalidOperationException)), "HTTP diagnostics expose only the inner exception type");
+                Check.That(warning.Exception is null, "Remote exception objects are never passed to logging providers");
+            }
+
+            var logged = string.Join("\n", logger.Entries.Select(entry => entry.Message + JsonSerializer.Serialize(entry.Properties)));
+            foreach (var sensitive in new[] { credential, query, requestUrl, "x-apikey", "Private response body" })
+            {
+                Check.That(!logged.Contains(sensitive, StringComparison.Ordinal)
+                    && !research.Dossier.Contains(sensitive, StringComparison.Ordinal)
+                    && !failedRead.Contains(sensitive, StringComparison.Ordinal),
+                    "Remote credentials, queries, request URLs and response bodies never enter logs or model evidence");
+            }
+        }
+    }
+
     private static async Task ParserAndUrlBoundaryAsync()
     {
         var result = JsonSerializer.Deserialize<CallToolResult>(JsonSerializer.Serialize(new
@@ -189,4 +253,21 @@ internal static class RetrievalChecks
         callerCancellation.Cancel();
         await Check.ThrowsAsync(() => browse.ReadSourceAsync("S1", callerCancellation.Token), "Request cancellation is honored even for a cached source read");
     }
+
+    private sealed class CapturingLogger : ILogger
+    {
+        public ConcurrentQueue<LogEntry> Entries { get; } = new();
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            var properties = state is IEnumerable<KeyValuePair<string, object?>> values
+                ? values.ToDictionary(pair => pair.Key, pair => pair.Value)
+                : new Dictionary<string, object?>();
+            Entries.Enqueue(new LogEntry(logLevel, formatter(state, exception), properties, exception));
+        }
+    }
+
+    private sealed record LogEntry(LogLevel Level, string Message, IReadOnlyDictionary<string, object?> Properties, Exception? Exception);
 }

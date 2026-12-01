@@ -6,6 +6,22 @@ using Microsoft.Extensions.Configuration;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
+if (builder.ExecutionContext.IsPublishMode)
+{
+    // Aspire 17 loads saved deployment state after its environment and command-line providers.
+    // Reapply explicit parameter inputs so cached values can be replaced during deployment.
+    using var deploymentInputs = new ConfigurationManager();
+    deploymentInputs.AddEnvironmentVariables().AddCommandLine(args);
+    var parameterOverrides = deploymentInputs.AsEnumerable()
+        .Where(setting => setting.Key.StartsWith("ConnectionStrings:", StringComparison.OrdinalIgnoreCase)
+            || setting.Key.StartsWith("Parameters:", StringComparison.OrdinalIgnoreCase))
+        .ToArray();
+
+    // Append a snapshot rather than reordering providers: the deployment-state stream is consumed.
+    // Limit overrides to parameters so Aspire's pipeline switch mappings retain their precedence.
+    builder.Configuration.AddInMemoryCollection(parameterOverrides);
+}
+
 if (builder.ExecutionContext.IsPublishMode && !builder.Environment.IsDevelopment())
 {
     // Publish/deploy defaults to Production, which does not automatically load user secrets.
