@@ -24,12 +24,12 @@ internal static class FrontDoorConfiguration
         // The route and URL output reference this endpoint, so they follow its returned hostname.
         endpoint.Name = "BaseballAIWorkBench";
 
-        // Allow a sleeping origin up to 240 seconds to respond. This accommodates startup
-        // latency but does not keep replicas warm or eliminate cold starts.
+        // Allow the origin up to 240 seconds to respond, including during startup or restart.
+        // The Container Apps minimum replica count controls whether replicas stay running.
         profile.OriginResponseTimeoutSeconds = 240;
 
-        // A single origin has no failover target. Synthetic probes can prevent scale-to-zero,
-        // so emit an explicit Bicep null; assigning C# null to this SDK property is unsupported.
+        // A single origin has no failover target, so disable synthetic probes to avoid needless
+        // origin traffic. Emit an explicit Bicep null; assigning C# null here is unsupported.
         ((IBicepValue)originGroup.HealthProbeSettings).Expression = new NullLiteralExpression();
 
         // Aspire supplies the deployed ACA hostname for both HostName and OriginHostHeader.

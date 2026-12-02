@@ -97,9 +97,7 @@ var webFrontend = builder.AddProject<Projects.BaseballAIWorkbench_Web>("webfront
     .WithReference(apiService)
     .WaitFor(apiService);
 
-// Zero minimum replicas allows idle apps to stop. The 3,600-second (one-hour) cooldown
-// applies before the final replica scales to zero; actual timing depends on the scaler.
-// A new HTTP request can start a fresh replica, with cold-start latency.
+// Keep one API replica ready between requests.
 apiService.PublishAsAzureContainerApp((_, app) =>
 {
     // Allocate resources per running replica. Consumption requires 2 GiB RAM with 1 vCPU.
@@ -107,12 +105,12 @@ apiService.PublishAsAzureContainerApp((_, app) =>
     container.Resources.Cpu = 1.0;
     container.Resources.Memory = "2Gi";
 
-    app.Template.Scale.MinReplicas = 0;
+    app.Template.Scale.MinReplicas = 1;
     app.Template.Scale.CooldownPeriod = 3600;
 });
 
-// Scaling the frontend to zero discards in-memory Blazor circuits and disconnects users.
-// Azure SignalR does not preserve that session state; returning users may need to reload.
+// Keep one frontend replica ready between visits. Scale-in and restarts can still
+// discard in-memory Blazor circuits; Azure SignalR does not preserve that session state.
 webFrontend.PublishAsAzureContainerApp((_, app) =>
 {
     // Allocate resources per running replica. Consumption requires 2 GiB RAM with 1 vCPU.
@@ -120,7 +118,7 @@ webFrontend.PublishAsAzureContainerApp((_, app) =>
     container.Resources.Cpu = 1.0;
     container.Resources.Memory = "2Gi";
 
-    app.Template.Scale.MinReplicas = 0;
+    app.Template.Scale.MinReplicas = 1;
     app.Template.Scale.CooldownPeriod = 3600;
 });
 
