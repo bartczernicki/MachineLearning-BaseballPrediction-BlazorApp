@@ -125,7 +125,8 @@ internal static class PromptEvaluation
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(120));
             var options = variant == "revised" ? AgentAnalysisResponse.CreateChatOptions() : new ChatOptions();
-            options.Reasoning = new ReasoningOptions { Effort = ReasoningEffort.Medium };
+            // Hold effort constant across prompt variants and match the production Encyclopedia policy.
+            options.Reasoning = new ReasoningOptions { Effort = ReasoningEffort.Low };
             options.MaxOutputTokens = 4000;
             var response = await client.GetResponseAsync(
                 [new ChatMessage(ChatRole.System, systemPrompt), new ChatMessage(ChatRole.User, userPrompt)],

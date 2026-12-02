@@ -71,7 +71,7 @@ internal static class AgentChecks
         using (var transport = new ScriptedResponses((agent, request, _) =>
         {
             Check.That(agent == Encyclopedia, "Single Encyclopedia request stays on its agent");
-            Check.That(request.GetProperty("reasoning").GetProperty("effort").GetString() == "medium", "Encyclopedia explicitly uses medium reasoning");
+            Check.That(request.GetProperty("reasoning").GetProperty("effort").GetString() == "low", "Encyclopedia explicitly uses low reasoning");
             var call = Interlocked.Increment(ref encyclopediaCalls);
             if (call <= 2)
             {
@@ -116,11 +116,11 @@ internal static class AgentChecks
             using var transport = new ScriptedResponses((agent, request, _) =>
             {
                 calls++;
+                Check.That(agent == selected, $"{selected} analysis stays on its selected agent");
+                Check.That(request.GetProperty("reasoning").GetProperty("effort").GetString() == "low",
+                    $"{selected} explicitly sends low reasoning in its actual model request");
                 if (selected == Statistician)
                 {
-                    Check.That(agent == Statistician, "Statistician analysis stays on its selected agent");
-                    Check.That(request.GetProperty("reasoning").GetProperty("effort").GetString() == "medium",
-                        "Statistician explicitly uses medium reasoning");
                     Check.That(!ToolNames(request).Any(), "Statistician receives no tools");
                     var prompt = string.Join('\n', Strings(request));
                     Check.That(prompt.Contains(batter.ToStringWithoutFullPlayerName(), StringComparison.Ordinal),
@@ -471,7 +471,7 @@ internal static class AgentChecks
     private static HttpResponseMessage QuantitativeResponse(JsonElement request, ConcurrentQueue<JsonElement> requests)
     {
         requests.Enqueue(request.Clone());
-        Check.That(request.GetProperty("reasoning").GetProperty("effort").GetString() == "high", "Agent Q retains high reasoning");
+        Check.That(request.GetProperty("reasoning").GetProperty("effort").GetString() == "low", "Agent Q explicitly uses low reasoning");
         Check.That(requests.Count == 1, "Agent Q needs only one model round trip");
         Check.That(!ToolNames(request).Any(), "Agent Q cannot alter numeric inputs through calculation tool arguments");
         Check.That(!request.TryGetProperty("tool_choice", out var choice) || choice.GetString() is "none" or "auto", "Agent Q has no required tool choice");

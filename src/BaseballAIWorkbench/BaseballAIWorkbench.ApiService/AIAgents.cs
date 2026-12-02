@@ -152,7 +152,7 @@ namespace BaseballAIWorkbench.ApiService
 
                 var runOptions = new ChatClientAgentRunOptions(new ChatOptions
                 {
-                    Reasoning = new ReasoningOptions { Effort = ReasoningEffort.High }
+                    Reasoning = new ReasoningOptions { Effort = ReasoningEffort.Low }
                 });
                 var quantitativeAnalysisAgent = CreateAgent(Agents.GetAgent("QuantitativeAnalysis"));
 
@@ -232,8 +232,12 @@ namespace BaseballAIWorkbench.ApiService
                 hallOfFameInductionProbabilities,
                 hallOfFameInductionAverageProbability);
             var agent = CreateAgent(Agents.GetAgent("MachineLearningExpert"));
+            var runOptions = new ChatClientAgentRunOptions(new ChatOptions
+            {
+                Reasoning = new ReasoningOptions { Effort = ReasoningEffort.Low }
+            });
             var narrative = await RunNarrativeAsync(agent, decisionPrompt, "Machine Learning Expert",
-                cancellationToken: cancellationToken);
+                runOptions, cancellationToken);
 
             return (new AgentAnalysisResult
             {
@@ -251,8 +255,7 @@ namespace BaseballAIWorkbench.ApiService
             var decisionPrompt = Agents.GetStatisticsAgentDecisionPrompt(battingStatistics);
             var agent = CreateAgent(Agents.GetAgent("BaseballStatistician"));
 
-            // Make Luna's effective default explicit rather than depending on provider defaults.
-            return await RunStructuredAnalysisAgentAsync(agent, decisionPrompt, cancellationToken, ReasoningEffort.Medium);
+            return await RunStructuredAnalysisAgentAsync(agent, decisionPrompt, cancellationToken, ReasoningEffort.Low);
         }
 
         private async Task<(AgentAnalysisResult Analysis, IReadOnlyList<EncyclopediaCitation> Citations)> RunBaseballEncyclopediaAsync(
@@ -319,7 +322,7 @@ namespace BaseballAIWorkbench.ApiService
                                 Instructions = agentMeta.Instructions,
                                 Tools = tools?.ToList(),
                                 AllowMultipleToolCalls = false,
-                                Reasoning = new ReasoningOptions { Effort = ReasoningEffort.Medium }
+                                Reasoning = new ReasoningOptions { Effort = ReasoningEffort.Low }
                             }
                         }, loggerFactory: _loggerFactory);
                 }
